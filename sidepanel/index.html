@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Page Navigator</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Page Navigator</h1>
+          <p class="tagline">OpenAI agent for clicks, forms &amp; scroll</p>
+        </div>
+      </div>
+      <span id="statusBadge" class="badge idle">Idle</span>
+    </header>
+
+    <section class="card settings" id="settingsSection">
+      <button type="button" class="section-toggle" id="settingsToggle" aria-expanded="true">
+        Settings
+        <span class="chevron" aria-hidden="true"></span>
+      </button>
+      <div class="section-body" id="settingsBody">
+        <label class="field">
+          <span>OpenAI API key</span>
+          <input
+            id="apiKey"
+            type="password"
+            autocomplete="off"
+            placeholder="sk-..."
+            spellcheck="false"
+          />
+        </label>
+        <label class="field">
+          <span>Model</span>
+          <select id="model">
+            <option value="gpt-4o-mini">gpt-4o-mini (fast)</option>
+            <option value="gpt-4o">gpt-4o</option>
+            <option value="gpt-4.1-mini">gpt-4.1-mini</option>
+            <option value="gpt-4.1">gpt-4.1</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Action speed</span>
+          <select id="speed">
+            <option value="slow" selected>Slow (recommended)</option>
+            <option value="normal">Normal</option>
+            <option value="careful">Careful (slowest)</option>
+          </select>
+        </label>
+        <button type="button" id="saveSettings" class="btn secondary">Save settings</button>
+        <p id="settingsMsg" class="hint" hidden></p>
+      </div>
+    </section>
+
+    <section class="card goal-card">
+      <label class="field">
+        <span>Goal</span>
+        <textarea
+          id="goal"
+          rows="4"
+          placeholder="Example: Go to https://example.com, open the contact form, fill name Jane Doe and email jane@example.com, then submit."
+        ></textarea>
+      </label>
+      <div class="actions">
+        <button type="button" id="runBtn" class="btn primary">Run</button>
+        <button type="button" id="stopBtn" class="btn danger" disabled>Stop</button>
+        <button type="button" id="clearLogBtn" class="btn ghost">Clear log</button>
+      </div>
+    </section>
+
+    <section class="card log-card">
+      <div class="log-header">
+        <h2>Activity</h2>
+        <span id="stepLabel" class="muted"></span>
+      </div>
+      <ol id="log" class="log" aria-live="polite"></ol>
+    </section>
+
+    <script src="sidepanel.js"></script>
+  </body>
+</html>
