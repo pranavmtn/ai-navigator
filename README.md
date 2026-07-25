@@ -2,7 +2,7 @@
 
 **OpenAI-powered Chrome extension** that acts like a browser agent: it reads the page, decides the next step, and performs real user actions — navigate, click, type, scroll, and download images — until your goal is done.
 
-Repository: [github.com/pranavmt/ai-navigator](https://github.com/pranavmt/ai-navigator)
+Repository: [github.com/pranavmtn/ai-navigator](https://github.com/pranavmtn/ai-navigator)
 
 ## Features
 
@@ -23,7 +23,7 @@ Repository: [github.com/pranavmt/ai-navigator](https://github.com/pranavmt/ai-na
 ## Install from GitHub
 
 ```bash
-git clone https://github.com/pranavmt/ai-navigator.git
+git clone https://github.com/pranavmtn/ai-navigator.git
 cd ai-navigator
 ```
 
