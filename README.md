@@ -7,12 +7,15 @@ Repository: [github.com/pranavmtn/ai-navigator](https://github.com/pranavmtn/ai-
 ## Features
 
 - Natural-language goals (“go to wikipedia and download an image…”)
+- Conservative mode: does **only** what you asked (e.g. “can you see this page?” → confirm, then ask what’s next — no random clicks)
+- Ask popup: Yes / No / custom answer for back-and-forth with the agent
 - Navigates to sites by name or full URL
 - Clicks, types (slowly), selects, scrolls, hovers
 - Browser controls: back, forward, reload
 - Downloads images to `Downloads/PageNavigator/`
 - Repeat guard so the agent does not loop the same successful action
-- Side panel UI with live activity log and speed control
+- Side panel: settings gear, newest activity on top, yellow overlay while working
+- **Enter** runs the goal; **Shift+Enter** inserts a new line
 - API key stored locally in Chrome (`chrome.storage.local`)
 
 ## Requirements
@@ -35,20 +38,23 @@ cd ai-navigator
 
 ## Setup
 
-1. In the side panel **Settings**, paste your OpenAI API key
-2. Pick a model (`gpt-4o-mini` default; `gpt-4o` for harder pages)
-3. Set **Action speed** to **Slow** (recommended) or Careful
-4. Click **Save settings**
+1. Click the **gear icon** (top right) in the side panel
+2. Paste your OpenAI API key, pick a model and speed, **Save settings**
 
 ## Usage
 
 1. Open any tab (a website, or even a new / internal tab)
 2. Open the AI Navigator side panel
-3. Describe a goal and click **Run**
-4. Watch the teal highlight and activity log
-5. Click **Stop** to cancel after the current step
+3. Describe a goal and press **Enter** (or click **Run**). Use **Shift+Enter** for a new line.
+4. Watch the activity log (newest on top). A light yellow overlay means the agent is working.
+5. If the agent asks a question, answer with **Yes**, **No**, or a custom reply
+6. Click **Stop** to cancel after the current step
 
 ### Example goals
+
+```text
+Can you see this page?
+```
 
 ```text
 Go to wikipedia, search Indian Independence Day, open the article, download a main image from the page.

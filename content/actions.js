@@ -6,10 +6,33 @@
   "use strict";
 
   const HIGHLIGHT_ID = "__pn_highlight";
+  const WORKING_OVERLAY_ID = "__pn_working_overlay";
 
   function clearHighlight() {
     const el = document.getElementById(HIGHLIGHT_ID);
     if (el) el.remove();
+  }
+
+  function setWorkingOverlay(on) {
+    let el = document.getElementById(WORKING_OVERLAY_ID);
+    if (!on) {
+      if (el) el.remove();
+      return { ok: true, message: "overlay cleared" };
+    }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = WORKING_OVERLAY_ID;
+      Object.assign(el.style, {
+        position: "fixed",
+        inset: "0",
+        zIndex: "2147483645",
+        pointerEvents: "none",
+        background: "rgba(250, 204, 21, 0.16)",
+        transition: "opacity 0.2s ease",
+      });
+      document.documentElement.appendChild(el);
+    }
+    return { ok: true, message: "overlay shown" };
   }
 
   function highlightElement(el) {
@@ -321,6 +344,7 @@
   window.__PN_ACTIONS = {
     clearHighlight,
     highlightElement,
+    setWorkingOverlay,
     isVisible,
     getLabel,
     getVisibleText,

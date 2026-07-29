@@ -7,6 +7,8 @@
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
+    <div id="workingOverlay" class="working-overlay" hidden aria-hidden="true"></div>
+
     <header class="header">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
@@ -15,70 +17,147 @@
           <p class="tagline">OpenAI agent for clicks, forms &amp; scroll</p>
         </div>
       </div>
-      <span id="statusBadge" class="badge idle">Idle</span>
+      <div class="header-right">
+        <span id="statusBadge" class="badge idle">Idle</span>
+        <button
+          type="button"
+          id="settingsBtn"
+          class="icon-btn"
+          title="Settings"
+          aria-label="Open settings"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.2 7.2 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.57.23-1.11.54-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.77 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.3.59.22l2.39-.96c.5.4 1.05.71 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.57-.23 1.11-.54 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"
+            />
+          </svg>
+        </button>
+      </div>
     </header>
 
-    <section class="card settings" id="settingsSection">
-      <button type="button" class="section-toggle" id="settingsToggle" aria-expanded="true">
-        Settings
-        <span class="chevron" aria-hidden="true"></span>
-      </button>
-      <div class="section-body" id="settingsBody">
-        <label class="field">
-          <span>OpenAI API key</span>
-          <input
-            id="apiKey"
-            type="password"
-            autocomplete="off"
-            placeholder="sk-..."
-            spellcheck="false"
-          />
-        </label>
-        <label class="field">
-          <span>Model</span>
-          <select id="model">
-            <option value="gpt-4o-mini">gpt-4o-mini (fast)</option>
-            <option value="gpt-4o">gpt-4o</option>
-            <option value="gpt-4.1-mini">gpt-4.1-mini</option>
-            <option value="gpt-4.1">gpt-4.1</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Action speed</span>
-          <select id="speed">
-            <option value="slow" selected>Slow (recommended)</option>
-            <option value="normal">Normal</option>
-            <option value="careful">Careful (slowest)</option>
-          </select>
-        </label>
-        <button type="button" id="saveSettings" class="btn secondary">Save settings</button>
-        <p id="settingsMsg" class="hint" hidden></p>
-      </div>
-    </section>
-
     <section class="card goal-card">
+      <div class="goal-header">
+        <span class="muted" id="chatLabel">Current chat</span>
+        <button type="button" id="newChatBtn" class="btn ghost btn-sm">New chat</button>
+      </div>
       <label class="field">
         <span>Goal</span>
         <textarea
           id="goal"
           rows="4"
-          placeholder="Example: Go to https://example.com, open the contact form, fill name Jane Doe and email jane@example.com, then submit."
+          placeholder="Example: Can you see this page?&#10;Or: Go to wikipedia and download an image.&#10;(Enter = Run, Shift+Enter = new line)"
         ></textarea>
       </label>
       <div class="actions">
         <button type="button" id="runBtn" class="btn primary">Run</button>
         <button type="button" id="stopBtn" class="btn danger" disabled>Stop</button>
-        <button type="button" id="clearLogBtn" class="btn ghost">Clear log</button>
+        <button type="button" id="clearLogBtn" class="btn ghost">Clear activity</button>
       </div>
     </section>
 
-    <section class="card log-card">
+    <section class="card output-card" id="outputCard" hidden>
       <div class="log-header">
-        <h2>Activity</h2>
-        <span id="stepLabel" class="muted"></span>
+        <h2>Result</h2>
+        <span id="outputStatus" class="muted"></span>
       </div>
-      <ol id="log" class="log" aria-live="polite"></ol>
+      <div id="outputBody" class="output-body" aria-live="polite"></div>
     </section>
+
+    <section class="card log-card">
+      <details id="activityAccordion" class="activity-accordion">
+        <summary class="activity-summary">
+          <div class="activity-summary-row">
+            <strong>Activity</strong>
+            <span id="stepLabel" class="muted"></span>
+          </div>
+          <div id="latestActivity" class="latest-activity">No activity yet</div>
+        </summary>
+        <ol id="log" class="log" aria-live="polite"></ol>
+      </details>
+    </section>
+
+    <section class="card conversations-card" id="conversationsCard" hidden>
+      <div class="log-header">
+        <h2>Past conversations</h2>
+        <button type="button" id="clearConversationsBtn" class="btn ghost btn-sm">Clear all</button>
+      </div>
+      <div id="conversationsList" class="conversations-list"></div>
+    </section>
+
+    <!-- Settings modal -->
+    <div id="settingsModal" class="modal" hidden>
+      <div class="modal-backdrop" data-close="settings"></div>
+      <div class="modal-panel" role="dialog" aria-labelledby="settingsTitle" aria-modal="true">
+        <div class="modal-header">
+          <h2 id="settingsTitle">Settings</h2>
+          <button type="button" class="icon-btn" id="settingsClose" aria-label="Close settings">
+            ×
+          </button>
+        </div>
+        <div class="modal-body">
+          <label class="field">
+            <span>OpenAI API key</span>
+            <input
+              id="apiKey"
+              type="password"
+              autocomplete="off"
+              placeholder="sk-..."
+              spellcheck="false"
+            />
+          </label>
+          <label class="field">
+            <span>Model</span>
+            <select id="model">
+              <option value="gpt-4o-mini">gpt-4o-mini (fast)</option>
+              <option value="gpt-4o">gpt-4o</option>
+              <option value="gpt-4.1-mini">gpt-4.1-mini</option>
+              <option value="gpt-4.1">gpt-4.1</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Action speed</span>
+            <select id="speed">
+              <option value="slow" selected>Slow (recommended)</option>
+              <option value="normal">Normal</option>
+              <option value="careful">Careful (slowest)</option>
+            </select>
+          </label>
+          <button type="button" id="saveSettings" class="btn secondary">Save settings</button>
+          <p id="settingsMsg" class="hint" hidden></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ask-user / permission modal -->
+    <div id="askModal" class="modal" hidden>
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel ask-panel" role="dialog" aria-labelledby="askTitle" aria-modal="true">
+        <div class="modal-header">
+          <h2 id="askTitle">Agent question</h2>
+        </div>
+        <div class="modal-body">
+          <p id="askPermissionBanner" class="ask-permission-banner" hidden>
+            Permission required — this looks like submit / place order on a live site. Nothing runs until you approve.
+          </p>
+          <p id="askQuestion" class="ask-question"></p>
+          <div class="ask-yesno">
+            <button type="button" id="askYes" class="btn primary">Yes, allow</button>
+            <button type="button" id="askNo" class="btn secondary">No, skip</button>
+            <button type="button" id="askDone" class="btn ghost">Done</button>
+          </div>
+          <label class="field">
+            <span id="askCustomLabel">Or type a specific next task</span>
+            <textarea
+              id="askCustom"
+              rows="3"
+              placeholder="Example: download the main logo&#10;(Yes/No alone will not start browsing)"
+            ></textarea>
+          </label>
+          <button type="button" id="askSend" class="btn primary">Send</button>
+        </div>
+      </div>
+    </div>
 
     <script src="sidepanel.js"></script>
   </body>

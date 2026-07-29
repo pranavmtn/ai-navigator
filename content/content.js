@@ -54,8 +54,8 @@
     for (const el of nodes) {
       if (seen.has(el)) continue;
       seen.add(el);
-      if (el.id === "__pn_highlight") continue;
-      if (el.closest("#__pn_highlight")) continue;
+      if (el.id === "__pn_highlight" || el.id === "__pn_working_overlay") continue;
+      if (el.closest("#__pn_highlight") || el.closest("#__pn_working_overlay")) continue;
       if (!actions.isVisible(el)) continue;
       if (el.tagName === "INPUT" && el.type === "hidden") continue;
       if (el.tagName === "IMG") {
@@ -158,7 +158,7 @@
     const bodyText = (document.body?.innerText || "")
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, 1500);
+      .slice(0, 6000);
 
     return {
       url: location.href,
@@ -289,6 +289,17 @@
     if (message.type === "PN_RESOLVE_MEDIA") {
       try {
         sendResponse(resolveMedia(message.ref));
+      } catch (err) {
+        sendResponse({ ok: false, message: String(err?.message || err) });
+      }
+      return;
+    }
+
+    if (message.type === "PN_WORKING_OVERLAY") {
+      try {
+        const actions = A();
+        const result = actions.setWorkingOverlay(Boolean(message.on));
+        sendResponse(result);
       } catch (err) {
         sendResponse({ ok: false, message: String(err?.message || err) });
       }
