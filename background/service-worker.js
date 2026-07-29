@@ -3,6 +3,8 @@
  */
 import { runAgent, ensureContentScript } from "../lib/agent.js";
 import { DEFAULT_MODEL } from "../lib/openai.js";
+import { agent } from "../src/browser-agent/index.js";
+import { Events } from "../src/browser-agent/protocol/Events.js";
 
 let running = false;
 let stopRequested = false;
@@ -12,6 +14,9 @@ let activeTabId = null;
 let pendingAskResolve = null;
 /** @type {((err: Error) => void) | null} */
 let pendingAskReject = null;
+
+/** Browser Agent WebSocket connected? */
+let _agentConnected = false;
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -26,6 +31,32 @@ chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => 
 function broadcast(event) {
   chrome.runtime.sendMessage({ type: "PN_AGENT_EVENT", event }).catch(() => {
     /* side panel may be closed */
+  });
+}
+
+agent.events.on(Events.CONNECTED, () => {
+  _agentConnected = true;
+  broadcast({ kind: "agent_ws", status: "connected" });
+});
+agent.events.on(Events.DISCONNECTED, () => {
+  _agentConnected = false;
+  broadcast({ kind: "agent_ws", status: "disconnected" });
+});
+agent.events.on(Events.ERROR, () => {
+  broadcast({ kind: "agent_ws", status: "error" });
+});
+
+// Keep the MV3 service worker alive while the Browser Agent WS should stay up
+if (chrome.alarms) {
+  chrome.alarms.create("browser-agent-keepalive", { periodInMinutes: 0.4 });
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === "browser-agent-keepalive" && !_agentConnected) {
+      try {
+        agent.start();
+      } catch (_) {
+        /* ignore */
+      }
+    }
   });
 }
 
@@ -90,6 +121,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     clearPendingAsk();
     setPageWorkingOverlay(activeTabId, false);
     sendResponse({ ok: true });
+    return;
+  }
+
+  if (message.type === "PN_AGENT_START") {
+    const url = String(message.url || "").trim();
+    if (url) agent.setUrl(url);
+    agent.start();
+    sendResponse({ ok: true });
+    return;
+  }
+
+  if (message.type === "PN_AGENT_STOP") {
+    agent.stop();
+    _agentConnected = false;
+    sendResponse({ ok: true });
+    return;
+  }
+
+  if (message.type === "PN_AGENT_STATUS") {
+    sendResponse({ connected: _agentConnected });
     return;
   }
 

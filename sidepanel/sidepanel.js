@@ -33,6 +33,10 @@ const els = {
   latestActivity: document.getElementById("latestActivity"),
   activityAccordion: document.getElementById("activityAccordion"),
   workingOverlay: document.getElementById("workingOverlay"),
+  wsUrl: document.getElementById("wsUrl"),
+  agentStartBtn: document.getElementById("agentStartBtn"),
+  agentStopBtn: document.getElementById("agentStopBtn"),
+  agentStatusMsg: document.getElementById("agentStatusMsg"),
   outputCard: document.getElementById("outputCard"),
   outputBody: document.getElementById("outputBody"),
   outputStatus: document.getElementById("outputStatus"),
@@ -402,11 +406,13 @@ async function loadSettings() {
     "speed",
     "goal",
     "pastConversations",
+    "wsUrl",
   ]);
   if (data.apiKey) els.apiKey.value = data.apiKey;
   if (data.model) els.model.value = data.model;
   if (data.speed) els.speed.value = data.speed;
   if (data.goal) els.goal.value = data.goal;
+  if (data.wsUrl && els.wsUrl) els.wsUrl.value = data.wsUrl;
   if (Array.isArray(data.pastConversations)) {
     pastConversations = data.pastConversations;
     renderConversations();
@@ -418,6 +424,11 @@ async function loadSettings() {
   if (state?.running) {
     setRunning(true);
     setStatus("running");
+  }
+
+  const agentState = await chrome.runtime.sendMessage({ type: "PN_AGENT_STATUS" }).catch(() => null);
+  if (agentState?.connected) {
+    setAgentConnected(true);
   }
 }
 
@@ -522,6 +533,37 @@ els.saveSettings.addEventListener("click", async () => {
   showSettingsMsg(apiKey ? "Settings saved." : "Saved (API key empty).", !apiKey);
 });
 
+function setAgentConnected(connected) {
+  if (els.agentStartBtn) els.agentStartBtn.disabled = connected;
+  if (els.agentStopBtn) els.agentStopBtn.disabled = !connected;
+  showAgentStatus(connected ? "Connected" : "Disconnected", !connected);
+}
+
+function showAgentStatus(text, isError = false) {
+  if (!els.agentStatusMsg) return;
+  els.agentStatusMsg.hidden = !text;
+  els.agentStatusMsg.textContent = text || "";
+  els.agentStatusMsg.className = isError ? "hint error" : "hint";
+}
+
+els.agentStartBtn?.addEventListener("click", async () => {
+  let url = (els.wsUrl?.value || "").trim() || "ws://localhost:8080/ws";
+  // Browser Gateway serves the protocol socket at /ws
+  if (url === "ws://localhost:8080" || url === "ws://127.0.0.1:8080") {
+    url = `${url}/ws`;
+  }
+  if (els.wsUrl) els.wsUrl.value = url;
+  await chrome.storage.local.set({ wsUrl: url });
+  showAgentStatus("Connecting…");
+  if (els.agentStartBtn) els.agentStartBtn.disabled = true;
+  await chrome.runtime.sendMessage({ type: "PN_AGENT_START", url });
+});
+
+els.agentStopBtn?.addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "PN_AGENT_STOP" });
+  setAgentConnected(false);
+});
+
 els.clearLogBtn.addEventListener("click", () => {
   els.log.innerHTML = "";
   els.stepLabel.textContent = "";
@@ -584,6 +626,13 @@ chrome.runtime.onMessage.addListener((message) => {
 
   if (event.step) {
     els.stepLabel.textContent = `Step ${event.step}`;
+  }
+
+  if (event.kind === "agent_ws") {
+    if (event.status === "connected") setAgentConnected(true);
+    else if (event.status === "disconnected") setAgentConnected(false);
+    else if (event.status === "error") showAgentStatus("Connection error", true);
+    return;
   }
 
   if (event.kind === "ask") {

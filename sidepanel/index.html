@@ -125,6 +125,24 @@
           </label>
           <button type="button" id="saveSettings" class="btn secondary">Save settings</button>
           <p id="settingsMsg" class="hint" hidden></p>
+
+          <hr class="settings-divider" />
+          <h3 class="settings-section-title">Browser Agent (Remote Control)</h3>
+          <label class="field">
+            <span>WebSocket URL</span>
+            <input
+              id="wsUrl"
+              type="text"
+              autocomplete="off"
+              placeholder="ws://localhost:8080/ws"
+              spellcheck="false"
+            />
+          </label>
+          <div class="actions">
+            <button type="button" id="agentStartBtn" class="btn primary">Connect</button>
+            <button type="button" id="agentStopBtn" class="btn danger" disabled>Disconnect</button>
+          </div>
+          <p id="agentStatusMsg" class="hint" hidden></p>
         </div>
       </div>
     </div>
