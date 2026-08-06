@@ -61,6 +61,11 @@ export const Gateway = Object.freeze({
   SCROLL_REF: "scroll_ref",
   WAIT_FOR_PAGE: "wait_for_page",
   CAPTURE_PROOF: "capture_proof",
+  // Optional real-mouse CDP ref actions (opt-in; DOM *_ref stays default)
+  MOUSE_MOVE_REF: "mouse_move_ref",
+  MOUSE_CLICK_REF: "mouse_click_ref",
+  MOUSE_DOUBLE_CLICK_REF: "mouse_double_click_ref",
+  MOUSE_HOVER_REF: "mouse_hover_ref",
   // Optional Chrome Debugger API
   START_DEBUG_SESSION: "start_debug_session",
   GET_CONSOLE_LOGS: "get_console_logs",

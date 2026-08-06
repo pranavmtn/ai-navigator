@@ -35,6 +35,11 @@ const GATEWAY_ACTIONS = new Set([
   "scroll_ref",
   "wait_for_page",
   "capture_proof",
+  // Optional real-mouse CDP ref actions (opt-in; DOM *_ref stays default)
+  "mouse_move_ref",
+  "mouse_click_ref",
+  "mouse_double_click_ref",
+  "mouse_hover_ref",
   // Optional Chrome Debugger API (explicit QA technical debugging only)
   "start_debug_session",
   "get_console_logs",
@@ -123,6 +128,18 @@ export class GatewayHandler extends BaseHandler {
 
       case "hover_ref":
         return this._refAction("hover_ref", "hover", params);
+
+      case "mouse_move_ref":
+        return this._mouseRefAction("mouse_move_ref", "move", params);
+
+      case "mouse_click_ref":
+        return this._mouseRefAction("mouse_click_ref", "click", params);
+
+      case "mouse_double_click_ref":
+        return this._mouseRefAction("mouse_double_click_ref", "doubleClick", params);
+
+      case "mouse_hover_ref":
+        return this._mouseRefAction("mouse_hover_ref", "hover", params);
 
       case "type_ref":
         return this._refAction("type_ref", "type", params);
@@ -553,13 +570,14 @@ export class GatewayHandler extends BaseHandler {
   }
 
   /**
-   * Real mouse move + click via CDP Input.dispatchMouseEvent.
+   * Tween the real mouse cursor to (x, y) via CDP Input.dispatchMouseEvent.
+   * Shared by click / double-click / hover / move-only ref actions.
    */
-  async _cdpMouseClick(tabId, x, y) {
+  async _cdpMouseMoveTo(tabId, x, y, fromX, fromY) {
     const steps = 8;
     // Start from nearby so the OS cursor visibly travels
-    let cx = Math.max(0, x - 80);
-    let cy = Math.max(0, y - 40);
+    let cx = Math.max(0, fromX ?? x - 80);
+    let cy = Math.max(0, fromY ?? y - 40);
     for (let i = 1; i <= steps; i++) {
       const px = cx + ((x - cx) * i) / steps;
       const py = cy + ((y - cy) * i) / steps;
@@ -575,6 +593,13 @@ export class GatewayHandler extends BaseHandler {
       x,
       y,
     });
+  }
+
+  /**
+   * Real mouse move + click via CDP Input.dispatchMouseEvent.
+   */
+  async _cdpMouseClick(tabId, x, y) {
+    await this._cdpMouseMoveTo(tabId, x, y);
     await this._sleep(30);
     await this._cdp(tabId, "Input.dispatchMouseEvent", {
       type: "mousePressed",
@@ -592,6 +617,49 @@ export class GatewayHandler extends BaseHandler {
       button: "left",
       buttons: 0,
       clickCount: 1,
+    });
+  }
+
+  /**
+   * Real mouse double-click via CDP — two press/release pairs, clickCount:2 on the second.
+   */
+  async _cdpMouseDoubleClick(tabId, x, y) {
+    await this._cdpMouseMoveTo(tabId, x, y);
+    await this._sleep(30);
+    await this._cdp(tabId, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await this._sleep(35);
+    await this._cdp(tabId, "Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await this._sleep(60);
+    await this._cdp(tabId, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      buttons: 1,
+      clickCount: 2,
+    });
+    await this._sleep(35);
+    await this._cdp(tabId, "Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "left",
+      buttons: 0,
+      clickCount: 2,
     });
   }
 
@@ -1883,6 +1951,124 @@ export class GatewayHandler extends BaseHandler {
       navigationOccurred,
       message: label,
       detail: res || {},
+    };
+  }
+
+  /**
+   * Resolve a ref's current viewport bounding box (scrolls into view first).
+   * Used by mouse_*_ref actions to get real CDP coordinates for a ref.
+   */
+  async _resolveRefRect(tabId, ref, snapshotId) {
+    const res = await this._sendToContent(tabId, {
+      type: "PN_RESOLVE_REF_RECT",
+      action: { ref, snapshotId },
+    });
+    if (!res || res.ok === false) {
+      throw new GatewayActionError(
+        res?.code || "ACTION_FAILED",
+        res?.message || `Could not resolve rect for ${ref}`,
+        {
+          retryable: res?.retryable !== false,
+          nextAction: res?.nextAction || "read_page",
+        },
+      );
+    }
+    return res;
+  }
+
+  /**
+   * Real CDP mouse actions resolved by ref (not selector): move / click /
+   * double-click / hover. Opt-in alternative to the DOM-event *_ref actions —
+   * falls back to the DOM path if CDP attach/dispatch fails.
+   */
+  async _mouseRefAction(gatewayAction, mouseOp, params = {}) {
+    const ref = params.ref;
+    const snapshotId = params.snapshotId;
+    if (!ref) {
+      throw new GatewayActionError("INVALID_PARAMS", "ref is required", {
+        retryable: true,
+        nextAction: "read_page",
+      });
+    }
+    if (!snapshotId) {
+      throw new GatewayActionError(
+        "STALE_SNAPSHOT",
+        "snapshotId is required for ref actions. Call read_page first.",
+        { retryable: true, nextAction: "read_page" },
+      );
+    }
+
+    const tab = await this._usableTab();
+    await chrome.tabs.update(tab.id, { active: true });
+    try {
+      await chrome.windows.update(tab.windowId, { focused: true });
+    } catch (_) {
+      /* ignore */
+    }
+
+    // Resolve once, let scrollIntoView settle, then re-measure (page may have moved).
+    let rect = await this._resolveRefRect(tab.id, ref, snapshotId);
+    await this._sleep(150);
+    rect = await this._resolveRefRect(tab.id, ref, snapshotId);
+
+    if (rect.disabled) {
+      throw new GatewayActionError(
+        "ELEMENT_DISABLED",
+        `Element ${ref} is disabled.`,
+        { retryable: false },
+      );
+    }
+    if (!rect.visible) {
+      throw new GatewayActionError(
+        "ELEMENT_NOT_VISIBLE",
+        `Element ${ref} has no visible bounding box.`,
+        { retryable: true, nextAction: "read_page" },
+      );
+    }
+
+    Logger.info("cdp mouse ref action", { gatewayAction, ref, x: rect.x, y: rect.y });
+
+    const domFallbackMap = {
+      mouse_move_ref: () => this._refAction("hover_ref", "hover", params),
+      mouse_hover_ref: () => this._refAction("hover_ref", "hover", params),
+      mouse_click_ref: () => this._refAction("click_ref", "click", params),
+      mouse_double_click_ref: () =>
+        this._refAction("double_click_ref", "doubleClick", params),
+    };
+
+    try {
+      await this._withDebugger(tab.id, async () => {
+        if (mouseOp === "click") {
+          await this._cdpMouseClick(tab.id, rect.x, rect.y);
+        } else if (mouseOp === "doubleClick") {
+          await this._cdpMouseDoubleClick(tab.id, rect.x, rect.y);
+        } else {
+          // "move" / "hover" — tween only, no press/release.
+          await this._cdpMouseMoveTo(tab.id, rect.x, rect.y);
+        }
+      });
+    } catch (err) {
+      Logger.warn(
+        `${gatewayAction} CDP failed — DOM fallback`,
+        String(err?.message || err),
+      );
+      return domFallbackMap[gatewayAction]();
+    }
+
+    await this._sleep(mouseOp === "click" || mouseOp === "doubleClick" ? 400 : 100);
+    const fresh = await chrome.tabs.get(tab.id);
+    this._boundTabId = fresh.id;
+
+    return {
+      success: true,
+      action: gatewayAction,
+      ref,
+      snapshotId,
+      tag: rect.tag,
+      pointer: { x: rect.x, y: rect.y },
+      url: fresh.url || "",
+      title: fresh.title || "",
+      via: "chrome.debugger",
     };
   }
 

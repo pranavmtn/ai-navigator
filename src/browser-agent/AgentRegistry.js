@@ -57,6 +57,7 @@ export async function getAgentInfo() {
       Capabilities.REF_ACTIONS,
       Capabilities.FINAL_PROOF,
       Capabilities.DOM_FIRST_AUTOMATION,
+      Capabilities.MOUSE_REF_ACTIONS,
       Capabilities.DEBUGGER_API,
       Capabilities.CONSOLE_INSPECTION,
       Capabilities.NETWORK_INSPECTION,

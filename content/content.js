@@ -497,6 +497,41 @@
     return null;
   }
 
+  /**
+   * Resolve a ref's current viewport bounding box for CDP real-mouse actions.
+   * Scrolls into view first so the returned coordinates are actionable.
+   */
+  function resolveRefRect(action) {
+    const stale = assertSnapshotId(action);
+    if (stale) return stale;
+
+    const el = getByRef(action?.ref);
+    if (!el) return unknownRefError(action?.ref || "(missing)");
+
+    try {
+      el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    } catch (_) {
+      /* ignore */
+    }
+
+    const disabled = Boolean(el.disabled || el.getAttribute("aria-disabled") === "true");
+    const rect = el.getBoundingClientRect();
+    const visible = rect.width > 0 && rect.height > 0;
+
+    return {
+      ok: true,
+      x: Math.max(1, Math.floor(rect.left + rect.width / 2)),
+      y: Math.max(1, Math.floor(rect.top + rect.height / 2)),
+      width: rect.width,
+      height: rect.height,
+      tag: el.tagName.toLowerCase(),
+      disabled,
+      visible,
+      viewportW: window.innerWidth,
+      viewportH: window.innerHeight,
+    };
+  }
+
   function resolveMedia(ref) {
     const el = getByRef(ref);
     if (!el) return { ok: false, code: "UNKNOWN_REF", message: `unknown or stale ref ${ref}` };
@@ -768,6 +803,15 @@
         .then((result) => sendResponse(result))
         .catch((err) => sendResponse({ ok: false, message: String(err?.message || err) }));
       return true;
+    }
+
+    if (message.type === "PN_RESOLVE_REF_RECT") {
+      try {
+        sendResponse(resolveRefRect(message.action || {}));
+      } catch (err) {
+        sendResponse({ ok: false, message: String(err?.message || err) });
+      }
+      return;
     }
   });
 })();

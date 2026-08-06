@@ -17,6 +17,7 @@ export const Capabilities = Object.freeze({
   REF_ACTIONS: "ref_actions",
   FINAL_PROOF: "final_proof",
   DOM_FIRST_AUTOMATION: "dom_first_automation",
+  MOUSE_REF_ACTIONS: "mouse_ref_actions",
   // Optional Chrome Debugger API (explicit technical debugging)
   DEBUGGER_API: "debugger_api",
   CONSOLE_INSPECTION: "console_inspection",
