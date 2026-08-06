@@ -31,6 +31,8 @@ export class WebSocketClient {
 
   connect() {
     this._intentionalClose = false;
+    this._clearReconnectTimer();
+    this._discardSocket("reconnect");
     this._openSocket();
   }
 
@@ -47,39 +49,61 @@ export class WebSocketClient {
   close() {
     this._intentionalClose = true;
     this._clearReconnectTimer();
-    if (this._ws) {
-      this._ws.close(1000, "Client shutdown");
-      this._ws = null;
+    const old = this._ws;
+    this._ws = null;
+    if (old) {
+      try {
+        old.close(1000, "Client shutdown");
+      } catch (_) {
+        /* ignore */
+      }
     }
+    this._events.emit("disconnected");
   }
 
   forceReconnect() {
+    if (this._intentionalClose) return;
     Logger.warn("Forcing reconnect…");
-    if (this._ws) {
-      this._ws.close(4000, "Force reconnect");
-      this._ws = null;
-    }
+    this._clearReconnectTimer();
+    this._discardSocket("Force reconnect");
     this._scheduleReconnect();
   }
 
-  _openSocket() {
+  /** Close current socket without treating it as a live disconnect/reconnect. */
+  _discardSocket(reason) {
+    const old = this._ws;
+    this._ws = null;
+    if (!old) return;
     try {
-      this._ws = new WebSocket(this._url);
+      old.close(1000, reason);
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  _openSocket() {
+    if (this._intentionalClose) return;
+    let ws;
+    try {
+      ws = new WebSocket(this._url);
+      this._ws = ws;
     } catch (err) {
       Logger.error("WebSocket constructor error:", err);
       this._events.emit("error", err);
-      this._scheduleReconnect();
+      if (!this._intentionalClose) this._scheduleReconnect();
       return;
     }
 
-    this._ws.addEventListener("open", () => {
+    ws.addEventListener("open", () => {
+      if (this._ws !== ws) return;
       Logger.connected(this._url);
       this._reconnectAttempt = 0;
       this._events.emit("connected");
       this._drainQueue();
     });
 
-    this._ws.addEventListener("message", (event) => {
+    ws.addEventListener("message", (event) => {
+      if (this._ws !== ws) return;
       Logger.protocolIn(event.data);
       if (this.onMessage) {
         try {
@@ -91,16 +115,19 @@ export class WebSocketClient {
       }
     });
 
-    this._ws.addEventListener("close", (event) => {
-      Logger.closed(event.code, event.reason);
+    ws.addEventListener("close", (event) => {
+      // Ignore closes from discarded / superseded sockets
+      if (this._ws !== ws) return;
       this._ws = null;
+      Logger.closed(event.code, event.reason);
       this._events.emit("disconnected");
       if (!this._intentionalClose) {
         this._scheduleReconnect();
       }
     });
 
-    this._ws.addEventListener("error", (err) => {
+    ws.addEventListener("error", (err) => {
+      if (this._ws !== ws) return;
       Logger.error("WebSocket error:", err);
       this._events.emit("error", err);
     });
@@ -113,12 +140,14 @@ export class WebSocketClient {
   }
 
   _scheduleReconnect() {
+    if (this._intentionalClose) return;
     this._clearReconnectTimer();
     const delays = Config.RECONNECT_DELAYS;
     const delay = delays[Math.min(this._reconnectAttempt, delays.length - 1)];
     this._reconnectAttempt++;
     Logger.info(`Reconnecting in ${delay}ms (attempt ${this._reconnectAttempt})…`);
     this._reconnectTimer = setTimeout(() => {
+      if (this._intentionalClose) return;
       this._openSocket();
     }, delay);
   }

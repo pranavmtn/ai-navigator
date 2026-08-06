@@ -32,9 +32,10 @@ export class BrowserAgent {
     this._heartbeatTimeout = null;
     this._registered = false;
     this._agentId = null;
+    this._gatewayHandler = new GatewayHandler();
 
     const registry = new CommandRegistry();
-    registry.register(new GatewayHandler()); // gateway open_url / click / …
+    registry.register(this._gatewayHandler); // gateway open_url / click / …
     registry.register(new TabsHandler());
     registry.register(new DomHandler());
     registry.register(new ScreenshotHandler());
@@ -44,6 +45,11 @@ export class BrowserAgent {
 
     this.events.on("connected", () => this._onConnected());
     this.events.on("disconnected", () => this._onDisconnected());
+  }
+
+  /** Last http(s) tab touched by a gateway command (for UI overlay). */
+  get lastGatewayTabId() {
+    return this._gatewayHandler?.lastTabId ?? null;
   }
 
   setUrl(url) {
@@ -58,6 +64,11 @@ export class BrowserAgent {
   stop() {
     Logger.info("Stopping…");
     this._clearHeartbeat();
+    try {
+      this._gatewayHandler?._debugSession?.stop?.();
+    } catch (_) {
+      /* ignore */
+    }
     this._ws.close();
   }
 
@@ -80,6 +91,12 @@ export class BrowserAgent {
   _onDisconnected() {
     this._registered = false;
     this._clearHeartbeat();
+    try {
+      // Detach debugger when the QA WebSocket job ends / drops.
+      this._gatewayHandler?._debugSession?.stop?.();
+    } catch (_) {
+      /* ignore */
+    }
   }
 
   _startHeartbeat() {
@@ -90,9 +107,17 @@ export class BrowserAgent {
   }
 
   _sendHeartbeat() {
+    if (!this._ws.isConnected) return;
     Logger.heartbeatSent();
     this._ws.send(MessageFactory.createHeartbeat(this._agentId));
+    // Always clear the previous ack wait — otherwise stacked timeouts force
+    // reconnect every ~60s even when later heartbeats were acknowledged.
+    if (this._heartbeatTimeout !== null) {
+      clearTimeout(this._heartbeatTimeout);
+      this._heartbeatTimeout = null;
+    }
     this._heartbeatTimeout = setTimeout(() => {
+      this._heartbeatTimeout = null;
       Logger.warn("Heartbeat ack timeout — forcing reconnect");
       this._ws.forceReconnect();
     }, Config.HEARTBEAT_TIMEOUT_MS);

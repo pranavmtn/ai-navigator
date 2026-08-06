@@ -34,6 +34,8 @@ const els = {
   activityAccordion: document.getElementById("activityAccordion"),
   workingOverlay: document.getElementById("workingOverlay"),
   wsUrl: document.getElementById("wsUrl"),
+  gatewaySecret: document.getElementById("gatewaySecret"),
+  agentLabel: document.getElementById("agentLabel"),
   agentStartBtn: document.getElementById("agentStartBtn"),
   agentStopBtn: document.getElementById("agentStopBtn"),
   agentStatusMsg: document.getElementById("agentStatusMsg"),
@@ -61,7 +63,20 @@ const WORKING_STATUSES = new Set([
   "asking",
 ]);
 
-const FINISHED_STATUSES = new Set(["done", "fail", "error", "stopped"]);
+const FINISHED_STATUSES = new Set(["done", "completed", "fail", "error", "stopped"]);
+
+const STATUS_LABELS = {
+  idle: "Idle",
+  running: "Running",
+  observing: "Observing",
+  thinking: "Thinking",
+  asking: "Asking",
+  done: "Completed",
+  completed: "Completed",
+  fail: "Failed",
+  error: "Error",
+  stopped: "Stopped",
+};
 
 function setWorking(on) {
   if (on) {
@@ -87,9 +102,14 @@ function setRunning(isRunning) {
 
 function setStatus(status) {
   const label = status || "idle";
-  els.statusBadge.textContent = label;
-  els.statusBadge.className = `badge ${label}`;
-  if (WORKING_STATUSES.has(label) || asking) {
+  const display = STATUS_LABELS[label] || label;
+  els.statusBadge.textContent = display;
+  // Keep "done" styling for "completed" so the existing green badge applies.
+  const badgeClass = label === "completed" ? "done" : label;
+  els.statusBadge.className = `badge ${badgeClass}`;
+  if (FINISHED_STATUSES.has(label)) {
+    setRunning(false);
+  } else if (WORKING_STATUSES.has(label) || asking) {
     setWorking(true);
   } else if (!running) {
     setWorking(false);
@@ -368,7 +388,7 @@ function showOutput(text, status = "done") {
   if (!body) return;
   els.outputCard.hidden = false;
   els.outputCard.classList.toggle("fail", status === "fail" || status === "error");
-  els.outputStatus.textContent = status || "done";
+  els.outputStatus.textContent = STATUS_LABELS[status] || status || "Completed";
   els.outputBody.textContent = body;
   if (currentConversation) {
     currentConversation.result = body;
@@ -399,7 +419,27 @@ function formatAction(action) {
   }
 }
 
+const DEFAULT_WS_URL = "wss://sub-agent-system-production-e8c5.up.railway.app/ws";
+
+function normalizeGatewayWsUrl(url) {
+  const u = String(url || "").trim();
+  if (!u || /localhost:8080|127\.0\.0\.1:8080/i.test(u)) return DEFAULT_WS_URL;
+  if (u === "ws://localhost:8080" || u === "ws://127.0.0.1:8080") return DEFAULT_WS_URL;
+  return u;
+}
+
+function getLocalDefaults() {
+  const d = window.__PN_LOCAL_DEFAULTS || {};
+  return {
+    apiKey: String(d.apiKey || "").trim(),
+    wsUrl: normalizeGatewayWsUrl(d.wsUrl || DEFAULT_WS_URL),
+    gatewaySecret: String(d.gatewaySecret || "").trim(),
+    agentLabel: String(d.agentLabel || "").trim(),
+  };
+}
+
 async function loadSettings() {
+  const local = getLocalDefaults();
   const data = await chrome.storage.local.get([
     "apiKey",
     "model",
@@ -407,12 +447,32 @@ async function loadSettings() {
     "goal",
     "pastConversations",
     "wsUrl",
+    "gatewaySecret",
+    "agentLabel",
   ]);
-  if (data.apiKey) els.apiKey.value = data.apiKey;
+
+  // Prefer saved storage; fall back to local-defaults.js (still editable in Settings)
+  const apiKey = data.apiKey || local.apiKey;
+  const wsUrl = normalizeGatewayWsUrl(data.wsUrl || local.wsUrl || DEFAULT_WS_URL);
+  const gatewaySecret = data.gatewaySecret || local.gatewaySecret || "";
+  const agentLabel = data.agentLabel || local.agentLabel || "";
+
+  if (apiKey) els.apiKey.value = apiKey;
   if (data.model) els.model.value = data.model;
   if (data.speed) els.speed.value = data.speed;
   if (data.goal) els.goal.value = data.goal;
-  if (data.wsUrl && els.wsUrl) els.wsUrl.value = data.wsUrl;
+  if (els.wsUrl) els.wsUrl.value = wsUrl;
+  const wsDisplay = document.getElementById("wsUrlDisplay");
+  if (wsDisplay) wsDisplay.textContent = wsUrl;
+  if (els.gatewaySecret) els.gatewaySecret.value = gatewaySecret;
+  if (els.agentLabel) els.agentLabel.value = agentLabel;
+
+  // Persist defaults once so they survive reloads without retyping
+  const toSave = { wsUrl };
+  if (!data.apiKey && apiKey) toSave.apiKey = apiKey;
+  if (!data.gatewaySecret && gatewaySecret) toSave.gatewaySecret = gatewaySecret;
+  await chrome.storage.local.set(toSave);
+
   if (Array.isArray(data.pastConversations)) {
     pastConversations = data.pastConversations;
     renderConversations();
@@ -427,9 +487,7 @@ async function loadSettings() {
   }
 
   const agentState = await chrome.runtime.sendMessage({ type: "PN_AGENT_STATUS" }).catch(() => null);
-  if (agentState?.connected) {
-    setAgentConnected(true);
-  }
+  setAgentConnected(Boolean(agentState?.connected));
 }
 
 async function runGoal() {
@@ -500,6 +558,14 @@ async function runGoal() {
         body: message,
         ok: status === "done",
       });
+      if (response.result?.proof?.screenshot) {
+        prependLog({
+          kind: "status",
+          title: "Final proof captured",
+          body: response.result.proof.url || "Visible page evidence saved with the result.",
+          ok: true,
+        });
+      }
       showOutput(message, status);
     }
   } catch (err) {
@@ -529,7 +595,13 @@ els.saveSettings.addEventListener("click", async () => {
   const apiKey = els.apiKey.value.trim();
   const model = els.model.value;
   const speed = els.speed.value || "slow";
-  await chrome.storage.local.set({ apiKey, model, speed });
+  const wsUrl = normalizeGatewayWsUrl((els.wsUrl?.value || "").trim() || DEFAULT_WS_URL);
+  const gatewaySecret = (els.gatewaySecret?.value || "").trim();
+  const agentLabel = (els.agentLabel?.value || "").trim();
+  if (els.wsUrl) els.wsUrl.value = wsUrl;
+  const wsDisplay = document.getElementById("wsUrlDisplay");
+  if (wsDisplay) wsDisplay.textContent = wsUrl;
+  await chrome.storage.local.set({ apiKey, model, speed, wsUrl, gatewaySecret, agentLabel });
   showSettingsMsg(apiKey ? "Settings saved." : "Saved (API key empty).", !apiKey);
 });
 
@@ -547,21 +619,58 @@ function showAgentStatus(text, isError = false) {
 }
 
 els.agentStartBtn?.addEventListener("click", async () => {
-  let url = (els.wsUrl?.value || "").trim() || "ws://localhost:8080/ws";
-  // Browser Gateway serves the protocol socket at /ws
-  if (url === "ws://localhost:8080" || url === "ws://127.0.0.1:8080") {
-    url = `${url}/ws`;
-  }
+  const url = normalizeGatewayWsUrl((els.wsUrl?.value || "").trim() || DEFAULT_WS_URL);
+  const gatewaySecret = (els.gatewaySecret?.value || "").trim();
+  const agentLabel = (els.agentLabel?.value || "").trim();
   if (els.wsUrl) els.wsUrl.value = url;
-  await chrome.storage.local.set({ wsUrl: url });
-  showAgentStatus("Connecting…");
+  const wsDisplay = document.getElementById("wsUrlDisplay");
+  if (wsDisplay) wsDisplay.textContent = url;
+
+  if (!gatewaySecret) {
+    showAgentStatus("Enter Gateway secret first (must match Railway BROWSER_GATEWAY_SECRET).", true);
+    return;
+  }
+  if (!agentLabel) {
+    showAgentStatus("Enter Agent display name first (e.g. Office PC).", true);
+    return;
+  }
+
+  await chrome.storage.local.set({
+    wsUrl: url,
+    gatewaySecret,
+    agentLabel,
+    agentWantConnected: true,
+  });
+  showAgentStatus(`Connecting as “${agentLabel}”…`);
   if (els.agentStartBtn) els.agentStartBtn.disabled = true;
-  await chrome.runtime.sendMessage({ type: "PN_AGENT_START", url });
+  if (els.agentStopBtn) els.agentStopBtn.disabled = true;
+
+  const res = await chrome.runtime
+    .sendMessage({ type: "PN_AGENT_START", url, gatewaySecret, agentLabel })
+    .catch((err) => ({ ok: false, message: String(err?.message || err) }));
+
+  if (!res?.ok) {
+    setAgentConnected(false);
+    showAgentStatus(res?.message || "Connect failed", true);
+    return;
+  }
+  // Connected event will flip buttons; keep a temporary status
+  showAgentStatus(`Connecting as “${agentLabel}”…`);
 });
 
 els.agentStopBtn?.addEventListener("click", async () => {
-  await chrome.runtime.sendMessage({ type: "PN_AGENT_STOP" });
+  showAgentStatus("Disconnecting…");
+  if (els.agentStartBtn) els.agentStartBtn.disabled = true;
+  if (els.agentStopBtn) els.agentStopBtn.disabled = true;
+  const res = await chrome.runtime
+    .sendMessage({ type: "PN_AGENT_STOP" })
+    .catch((err) => ({ ok: false, message: String(err?.message || err) }));
   setAgentConnected(false);
+  if (!res?.ok) {
+    showAgentStatus(res?.message || "Disconnect failed", true);
+  } else {
+    showAgentStatus("Disconnected");
+  }
 });
 
 els.clearLogBtn.addEventListener("click", () => {
@@ -631,7 +740,33 @@ chrome.runtime.onMessage.addListener((message) => {
   if (event.kind === "agent_ws") {
     if (event.status === "connected") setAgentConnected(true);
     else if (event.status === "disconnected") setAgentConnected(false);
-    else if (event.status === "error") showAgentStatus("Connection error", true);
+    else if (event.status === "connecting") {
+      if (els.agentStartBtn) els.agentStartBtn.disabled = true;
+      if (els.agentStopBtn) els.agentStopBtn.disabled = true;
+      showAgentStatus("Connecting…");
+    } else if (event.status === "error") showAgentStatus("Connection error", true);
+    return;
+  }
+
+  if (event.kind === "qa_task_start") {
+    // A remote QA task arrived — archive whatever is on screen and start clean
+    // so each request has its own activity log and result.
+    archiveCurrentConversation();
+    els.log.innerHTML = "";
+    els.stepLabel.textContent = "";
+    setLatestActivity("", "");
+    clearOutput();
+    if (els.activityAccordion) els.activityAccordion.open = false;
+    currentConversation = createConversation(event.title || "Remote QA task");
+    if (els.chatLabel) {
+      els.chatLabel.textContent = truncate(event.title || "Remote QA task", 36);
+    }
+    setStatus("running");
+    prependLog({
+      kind: "status",
+      title: "New request",
+      body: event.title || "Remote QA task from the gateway",
+    });
     return;
   }
 
@@ -653,18 +788,21 @@ chrome.runtime.onMessage.addListener((message) => {
     if (event.message) {
       prependLog({
         kind: "status",
-        title: event.status || "status",
+        title: STATUS_LABELS[event.status] || event.status || "status",
         body: event.message,
       });
     }
     if (
-      (event.status === "done" || event.status === "fail") &&
+      FINISHED_STATUSES.has(event.status) &&
       event.message &&
       !looksLikeMetaOnly(event.message)
     ) {
-      showOutput(event.message, event.status);
-    } else if (event.status === "done" || event.status === "fail") {
-      showOutput(event.message || event.status, event.status);
+      showOutput(event.message, event.status === "completed" ? "done" : event.status);
+    } else if (FINISHED_STATUSES.has(event.status)) {
+      showOutput(
+        event.message || STATUS_LABELS[event.status] || event.status,
+        event.status === "completed" ? "done" : event.status,
+      );
     }
     return;
   }

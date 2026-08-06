@@ -28,6 +28,8 @@ export function createRegister(agentInfo) {
       agentId: agentInfo.agentId,
       agentType: agentInfo.agentType || "chrome_extension",
       hostname: agentInfo.hostname || "chrome-extension",
+      label: agentInfo.label || agentInfo.displayName || agentInfo.hostname || "",
+      displayName: agentInfo.displayName || agentInfo.label || agentInfo.hostname || "",
       browser: agentInfo.browser || "chrome",
       browserVersion: agentInfo.browserVersion || agentInfo.version || "",
       extensionVersion: agentInfo.extensionVersion || agentInfo.version || "",
@@ -67,13 +69,15 @@ export function createResult(commandId, success, data = {}) {
  * @param {string} commandId
  * @param {string} code
  * @param {string} message
+ * @param {object} [extra]
  */
-export function createError(commandId, code, message) {
+export function createError(commandId, code, message, extra = {}) {
   return {
     event: "command:error",
     commandId,
     errorCode: code,
     message,
+    ...extra,
     ...stamp(),
   };
 }

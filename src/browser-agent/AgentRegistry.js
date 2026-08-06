@@ -29,10 +29,17 @@ export async function getOrCreateAgentId() {
 export async function getAgentInfo() {
   const agentId = await getOrCreateAgentId();
   const manifest = chrome.runtime.getManifest();
+  const stored = await chrome.storage.local.get(["agentLabel"]);
+  const label = String(stored.agentLabel || "").trim();
+  // Do NOT fall back to navigator.platform (shows as "MacIntel"/"Win32" in QA UI).
+  // Unnamed agents use a clear placeholder until the user sets Agent display name.
+  const hostname = label || "Unnamed Chrome";
   return {
     agentId,
     agentType: "chrome_extension",
-    hostname: "chrome-extension",
+    hostname,
+    label: hostname,
+    displayName: hostname,
     browser: "chrome",
     browserVersion: navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] || "",
     version: manifest.version || "unknown",
@@ -46,6 +53,14 @@ export async function getAgentInfo() {
       "screenshots",
       "dom_extraction",
       "js_execution",
+      Capabilities.SEMANTIC_PAGE_SNAPSHOT,
+      Capabilities.REF_ACTIONS,
+      Capabilities.FINAL_PROOF,
+      Capabilities.DOM_FIRST_AUTOMATION,
+      Capabilities.DEBUGGER_API,
+      Capabilities.CONSOLE_INSPECTION,
+      Capabilities.NETWORK_INSPECTION,
+      Capabilities.FULL_PAGE_CAPTURE,
     ],
     protocolVersion: PROTOCOL_VERSION,
   };

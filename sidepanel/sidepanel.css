@@ -122,6 +122,7 @@ h1 {
 }
 
 .badge.done,
+.badge.completed,
 .badge.idle {
   color: #6ee7b7;
   border-color: var(--success);

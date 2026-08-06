@@ -128,16 +128,37 @@
 
           <hr class="settings-divider" />
           <h3 class="settings-section-title">Browser Agent (Remote Control)</h3>
+          <p class="hint" style="margin-top:0;">
+            Gateway URL is fixed to Railway. Set only the secret and display name, then Connect.
+          </p>
+          <p class="hint" id="wsUrlDisplay" style="word-break:break-all;color:#0f766e;margin:0 0 10px;">
+            wss://sub-agent-system-production-e8c5.up.railway.app/ws
+          </p>
+          <input id="wsUrl" type="hidden" value="wss://sub-agent-system-production-e8c5.up.railway.app/ws" />
           <label class="field">
-            <span>WebSocket URL</span>
+            <span>Gateway secret</span>
             <input
-              id="wsUrl"
-              type="text"
+              id="gatewaySecret"
+              type="password"
               autocomplete="off"
-              placeholder="ws://localhost:8080/ws"
+              placeholder="Same as BROWSER_GATEWAY_SECRET on the server"
               spellcheck="false"
             />
           </label>
+          <label class="field">
+            <span>Agent display name</span>
+            <input
+              id="agentLabel"
+              type="text"
+              autocomplete="off"
+              placeholder="e.g. Office PC / Pranav laptop"
+              spellcheck="false"
+            />
+          </label>
+          <p class="hint">
+            Display name appears in QA → Gateway Test → Connected agents.
+            Click <strong>Connect</strong> after changing name or secret.
+          </p>
           <div class="actions">
             <button type="button" id="agentStartBtn" class="btn primary">Connect</button>
             <button type="button" id="agentStopBtn" class="btn danger" disabled>Disconnect</button>
@@ -177,6 +198,7 @@
       </div>
     </div>
 
+    <script src="local-defaults.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>

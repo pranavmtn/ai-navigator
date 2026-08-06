@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AI Page Navigator",
-  "version": "1.2.0",
-  "description": "OpenAI-powered agent that observes the page and performs clicks, typing, scrolling, and form fills.",
+  "version": "1.4.2",
+  "description": "OpenAI-powered agent that observes the page and performs clicks, typing, scrolling, and form fills. Optional Chrome Debugger API for console/network inspection.",
   "permissions": [
     "sidePanel",
     "storage",
@@ -10,7 +10,8 @@
     "activeTab",
     "tabs",
     "downloads",
-    "alarms"
+    "alarms",
+    "debugger"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -38,7 +39,7 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content/actions.js", "content/content.js"],
+      "js": ["content/form_semantics.js", "content/actions.js", "content/content.js"],
       "run_at": "document_idle",
       "all_frames": false
     }

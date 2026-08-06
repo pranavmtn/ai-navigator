@@ -9,3 +9,4 @@ node_modules/
 *.pem
 __pycache__/
 *.pyc
+sidepanel/local-defaults.js

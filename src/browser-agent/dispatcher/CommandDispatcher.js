@@ -46,13 +46,33 @@ export class CommandDispatcher {
       const result = await handler.execute(command);
       const ms = Math.round(performance.now() - t0);
       Logger.info(`${PREFIX} Completed ${command.action} in ${ms}ms`);
+
+      // Structured failure from handlers (e.g. STALE_SNAPSHOT) without throwing
+      if (result && result.success === false && result.code) {
+        return MessageFactory.createError(
+          command.id || command.commandId,
+          result.code,
+          result.message || result.code,
+          {
+            retryable: result.retryable,
+            nextAction: result.nextAction,
+            data: result,
+          },
+        );
+      }
+
       return MessageFactory.createResult(command.id || command.commandId, true, result);
     } catch (err) {
       Logger.error(`${PREFIX} Failed ${command.action}:`, err);
+      const code = err?.code || Errors.HANDLER_FAILED;
       return MessageFactory.createError(
         command.id || command.commandId,
-        Errors.HANDLER_FAILED,
+        code,
         err?.message || String(err),
+        {
+          retryable: err?.retryable,
+          nextAction: err?.nextAction,
+        },
       );
     }
   }

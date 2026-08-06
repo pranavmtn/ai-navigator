@@ -2,7 +2,7 @@
 
 **OpenAI-powered Chrome extension** that acts like a browser agent: it reads the page, decides the next step, and performs real user actions — navigate, click, type, scroll, and download images — until your goal is done.
 
-**Recent update:** a remote **Browser Agent Runtime** layer so an external gateway can control the same browser over WebSocket (protocol v1.0.0), without replacing the existing side-panel AI agent.
+It also speaks the **Browser Agent Protocol (v1.0.0)** so the [QA sub-agent system](https://github.com/pranavmtn/sub-agent-system) can remote-control the same browser over WebSocket (form fill, screenshots, DOM extract, etc.).
 
 Repository: [github.com/pranavmtn/ai-navigator](https://github.com/pranavmtn/ai-navigator)
 
@@ -15,9 +15,9 @@ AI Navigator has **two layers** that work side by side:
 | Layer | Who uses it | Purpose |
 |---|---|---|
 | **Local AI agent** | You, in the Chrome side panel | Natural-language goals via OpenAI |
-| **Browser Agent Runtime** | External apps / QA gateway | Remote commands over WebSocket |
+| **Browser Agent Runtime** | QA-sub-agent / Browser Gateway | Remote commands over WebSocket |
 
-The local agent is unchanged. The Browser Agent is an extra communication + command-dispatch layer.
+The local agent is unchanged. The Browser Agent is an extra communication + command-dispatch layer used by the QA planner/execute pipeline.
 
 ---
 
@@ -26,41 +26,32 @@ The local agent is unchanged. The Browser Agent is an extra communication + comm
 ### Local AI agent (side panel)
 
 - Natural-language goals (“go to wikipedia and download an image…”)
-- Conservative mode: does **only** what you asked (e.g. “can you see this page?” → confirm, then ask what’s next — no random clicks)
-- Ask popup: Yes / No / Done / custom answer for back-and-forth
-- Navigates to sites by name or full URL
-- Clicks, types (slowly), selects, scrolls, hovers
-- Browser controls: back, forward, reload
+- Conservative mode: does **only** what you asked
+- Ask popup: Yes / No / Done / custom answer
+- Clicks, types, selects, scrolls, hovers
 - Downloads images to `Downloads/PageNavigator/`
-- Repeat guard so the agent does not loop the same successful action
-- Settings gear, newest activity on top, yellow overlay while working (side panel + page)
-- **Enter** runs the goal; **Shift+Enter** inserts a new line
-- Conversation history for past runs
-- API key stored locally in Chrome (`chrome.storage.local`)
+- Settings gear, conversation history, yellow working overlay
 
-### Browser Agent Runtime (recent)
+### Browser Agent Runtime (QA Gateway)
 
-- Persistent WebSocket client with auto-reconnect (exponential backoff)
-- Agent registration with a stable UUID (`chrome.storage.local`)
-- Heartbeat + ack timeout → force reconnect
-- Versioned **Browser Agent Protocol** (`1.0.0`) — shared contract for future agents
-- Command dispatcher + pluggable handlers (tabs / dom / screenshot / storage / system / gateway)
-- `system.ping` → `pong` (no Chrome APIs; used to verify the wire)
-- Settings UI: WebSocket URL + **Connect** / **Disconnect**
-- Python gateway sample: WebSocket server + `GET /api/browser/ping`
-- MV3 keepalive via `chrome.alarms`
+- Persistent WebSocket client with auto-reconnect
+- Registers as `chrome_extension` with a stable UUID
+- Heartbeat + ack; speaks protocol `1.0.0`
+- **GatewayHandler** implements the actions the QA Browser Gateway sends
+- Side panel: WebSocket URL + **Connect** / **Disconnect**
+- Default URL for QA: `ws://localhost:8080/ws`
 
 ---
 
 ## Requirements
 
 - Google Chrome (Manifest V3)
-- An [OpenAI API key](https://platform.openai.com/api-keys) (for the local AI agent)
-- Optional (for remote control): Python 3.10+ with `websockets` and `aiohttp`
+- An [OpenAI API key](https://platform.openai.com/api-keys) (for the local AI agent only)
+- For remote QA control: run **QA-sub-agent** (`Visual QA Agent.py`) so the Browser Gateway listens on `:8080`
 
 ---
 
-## Install from GitHub
+## Install
 
 ```bash
 git clone https://github.com/pranavmtn/ai-navigator.git
@@ -69,235 +60,210 @@ cd ai-navigator
 
 1. Open Chrome → `chrome://extensions`
 2. Enable **Developer mode**
-3. Click **Load unpacked**
-4. Select the cloned `ai-navigator` folder (the one that contains `manifest.json`)
-5. Click the extension icon to open the **side panel**
+3. **Load unpacked** → select this folder (contains `manifest.json`)
+4. Open the **side panel** from the extension icon
 
-After pulling updates, click **Reload** on the extension card. If permissions changed (e.g. `alarms`), remove and re-add the extension so Chrome applies them.
+After code updates: click **Reload** on the extension card. If permissions changed, remove and re-add the extension.
 
 ---
 
-## Setup — local AI agent
+## Setup — connect to QA Browser Gateway
 
-1. Click the **gear icon** (top right) in the side panel
-2. Paste your OpenAI API key, pick a model and speed
-3. Click **Save settings**
+1. Start QA-sub-agent:
+
+```bash
+cd path/to/QA-sub-agent
+python "Visual QA Agent.py"
+```
+
+2. In the extension side panel → **Browser Agent (Remote Control)**
+3. WebSocket URL: `ws://localhost:8080/ws`
+4. Click **Connect** (status → **Connected**)
+5. Confirm: http://127.0.0.1:8080/agents shows `chrome_extension`
+6. Run tests at http://localhost:5000/browser-gateway-test
+
+Do **not** point the extension at the old sample gateway (`python -m gateway` on `:8765` / `:3000`) when using QA-sub-agent — that is a legacy ping harness and speaks a different reply shape.
+
+---
+
+## Architecture (v1.4) — DOM-first automation
+
+Remote QA and the local side-panel agent now share the same semantic page model:
+
+```text
+DOM-first observation (read_page / PN_SNAPSHOT)
+  → ref-based interaction (click_ref / type_ref / …)
+  → DOM verification (read_page again)
+  → final proof screenshot (capture_proof)
+```
+
+Screenshots are **not** used for every step. They are reserved for:
+
+1. Final completion / failure proof (`capture_proof`)
+2. Explicit user requests
+3. Visual-only cases (canvas, maps, charts, video, layout defects) with a recorded `reason`
+
+### New gateway actions
+
+| Action | Purpose |
+|---|---|
+| `read_page` | Semantic snapshot with refs (`e1`…) — **no screenshot** |
+| `click_ref` / `double_click_ref` / `hover_ref` | Act by `snapshotId` + `ref` via content script |
+| `type_ref` / `clear_ref` / `select_ref` / `set_checked_ref` | Form control by ref (value verified) |
+| `press_key` / `scroll_ref` | Keyboard / scroll-into-view by ref |
+| `wait_for_page` | readyState + MutationObserver quiet period |
+| `capture_proof` | Clean final evidence PNG (clears overlays first) |
+
+Legacy `click` / `type` / `extract_dom` / `screenshot` remain for compatibility.
+
+### Examples
+
+**read_page**
+```json
+{ "action": "read_page", "params": {} }
+```
+
+**click_ref**
+```json
+{
+  "action": "click_ref",
+  "params": { "snapshotId": "snapshot-…", "ref": "e12" }
+}
+```
+
+**type_ref**
+```json
+{
+  "action": "type_ref",
+  "params": {
+    "snapshotId": "snapshot-…",
+    "ref": "e8",
+    "text": "test@example.com",
+    "clearFirst": true,
+    "pressEnter": false
+  }
+}
+```
+
+**wait_for_page**
+```json
+{
+  "action": "wait_for_page",
+  "params": { "timeoutMs": 10000, "quietPeriodMs": 500 }
+}
+```
+
+**capture_proof**
+```json
+{
+  "action": "capture_proof",
+  "params": {
+    "purpose": "final_confirmation",
+    "status": "passed",
+    "summary": "Contact form submitted",
+    "fullPage": false
+  }
+}
+```
+
+Stale refs return `STALE_SNAPSHOT` — call `read_page` again before acting.
+
+---
+
+## Gateway actions (implemented)
+
+These are what the QA planner/execute agents call:
+
+| Action | Status | Notes |
+|---|---|---|
+| `system.ping` | Done | Health check / agent id |
+| `open_url` | Done | Opens/navigates a real http(s) tab |
+| `read_page` | Done | Semantic DOM/a11y snapshot + refs |
+| `click_ref` / `type_ref` / … | Done | Preferred DOM-first path |
+| `wait_for_page` | Done | Page settle / quiet DOM |
+| `capture_proof` | Done | Final clean evidence screenshot |
+| `screenshot` | Done | Legacy / visual fallback (pass `reason`) |
+| `extract_dom` | Done | HTML + text excerpt (legacy) |
+| `click` | Done | CSS selector / CDP mouse (legacy fallback) |
+| `scroll` | Done | Real mouse-wheel via CDP (fallback: JS scroll) |
+| `execute_js` | Done | MV3-safe builtins + static DOM probes (no eval/Function) |
+| `type` | Done | Inputs, textareas, **selects**, checkbox/radio (legacy) |
+| `reload` | Done | Reload current tab |
+| `close_tab` | Done | Close current usable tab |
+| `navigate_back` / `navigate_forward` | Done | Tab history via `chrome.tabs.goBack` / `goForward` |
+| `set_viewport` | Done | Responsive viewport presets |
+
+Stub handlers still exist for older names (`tabs.*`, `dom.*`, …) — prefer the gateway action names above.
+
+### Wire format (QA gateway)
+
+Commands arrive as:
+
+```json
+{
+  "commandId": "…",
+  "sessionId": "…",
+  "jobId": "…",
+  "action": "type",
+  "params": { "selector": "input[name=firstname]", "text": "Ada", "clearFirst": true },
+  "protocolVersion": "1.0.0"
+}
+```
+
+Results go back as:
+
+```json
+{
+  "event": "command:result",
+  "commandId": "…",
+  "data": { "typed": true },
+  "protocolVersion": "1.0.0"
+}
+```
 
 ---
 
 ## Usage — local AI agent
 
-1. Open any tab (a website, or even a new / internal tab)
-2. Open the AI Navigator side panel
-3. Describe a goal and press **Enter** (or click **Run**). Use **Shift+Enter** for a new line.
-4. Watch the activity log (newest on top). A light yellow overlay means the agent is working.
-5. If the agent asks a question, answer with **Yes**, **No**, **Done**, or a custom reply
-6. Click **Stop** to cancel after the current step
+1. Open any tab
+2. Open the side panel
+3. Paste OpenAI key in settings (gear)
+4. Describe a goal → **Enter** / **Run**
 
-### Example goals
-
-```text
-Can you see this page?
-```
-
-```text
-Go to wikipedia, search Indian Independence Day, open the article, download a main image from the page.
-```
-
-```text
-Navigate to https://example.com, fill the contact form with name Ada Lovelace and email ada@example.com, then submit.
-```
-
-```text
-Open google, search wireless headphones, open the first result.
-```
+Example goals: “Can you see this page?”, “Go to wikipedia…”, “Fill the contact form…”.
 
 ---
 
-## How the local AI agent works
+## How remote QA form-fill works
 
 ```text
-Side panel  →  Service worker (agent loop)  →  OpenAI
-                      ↓
-              Content script (DOM snapshot + actions)
-                      ↓
-              Browser APIs (tabs, downloads)
+QA UI (instructions)
+   → Planner agent (inventory fields + LLM plan)
+   → Execute agent (type / click / execute_js)
+   → Browser Gateway :8080
+   → This extension (GatewayHandler)
+   → Live Chrome tab
 ```
 
-1. Snapshot interactive elements and images (`e1`, `e2`, …)
-2. OpenAI returns one next JSON action (`click`, `type`, `navigate`, `ask`, `done`, …)
-3. Successful actions are not repeated; the agent moves on or finishes
-4. Observational goals (“can you see this page?”) short-circuit: confirm → ask what’s next → stop unless you give a concrete task
-5. Loop continues (max ~30 steps) until `done`, `fail`, stop, or the limit
-
----
-
-## Browser Agent Runtime (recent updates)
-
-### Architecture
-
-```text
-External app / CLI / REST
-        ↓
- Python Gateway (WebSocket + optional REST)
-        ↓  ws://…  (register, heartbeat, command, result)
- Chrome service worker → BrowserAgent
-        ↓
- CommandDispatcher → Handlers (SystemHandler, TabsHandler, …)
-```
-
-`BrowserAgent` only **communicates**. It does not know how Chrome APIs work. Handlers own browser logic (most are stubs except `system.ping`).
-
-### Protocol (`src/browser-agent/protocol/`)
-
-Pure JavaScript contract — no Chrome / WebSocket imports:
-
-| File | Role |
-|---|---|
-| `ProtocolVersion.js` | `PROTOCOL_VERSION = "1.0.0"` |
-| `Actions.js` | Action names (`system.ping`, `tabs.list`, `dom.click`, …) |
-| `Events.js` | Lifecycle events (`connected`, `command_received`, …) |
-| `Errors.js` | Standard codes (`UNKNOWN_ACTION`, `HANDLER_FAILED`, …) |
-| `Capabilities.js` | Capability IDs advertised on register |
-| `MessageFactory.js` | Build register / heartbeat / command / result / error |
-| `Validators.js` | Validate command / response / registration / heartbeat |
-
-Every message includes `protocolVersion` and `timestamp`.
-
-### Command flow
-
-1. Gateway sends a command (e.g. `system.ping`)
-2. `BrowserAgent` normalizes the frame and emits `command_received`
-3. `CommandDispatcher` validates and routes by action
-4. Handler returns data (or stub “Not implemented”)
-5. Agent sends a protocol `result` / `error` back over WebSocket
-
-### Supported actions (status)
-
-| Action | Status |
-|---|---|
-| `system.ping` | **Implemented** — returns `pong` + agent time + protocol version |
-| `tabs.*` / `dom.*` / `screenshot.*` / `storage.*` | Stub handlers (“Not implemented”) |
-| Gateway-style browser actions | Routed via `GatewayHandler` (extend as needed) |
-
-### Message examples
-
-**Command (ping)**
-
-```json
-{
-  "id": "a1b2c3d4-…",
-  "type": "command",
-  "protocolVersion": "1.0.0",
-  "timestamp": "2026-07-30T08:00:00.000Z",
-  "action": "system.ping",
-  "params": {}
-}
-```
-
-**Result**
-
-```json
-{
-  "id": "a1b2c3d4-…",
-  "type": "result",
-  "protocolVersion": "1.0.0",
-  "timestamp": "2026-07-30T08:00:00.024Z",
-  "success": true,
-  "data": {
-    "success": true,
-    "message": "pong",
-    "timestamp": "2026-07-30T08:00:00.024Z",
-    "agentTime": "2026-07-30T08:00:00.024Z",
-    "protocolVersion": "1.0.0"
-  }
-}
-```
-
-### Connect from the side panel
-
-1. Gear icon → scroll to **Browser Agent (Remote Control)**
-2. Set WebSocket URL (default in code is often `ws://localhost:8080/ws` — match your gateway)
-3. Click **Connect** (status should become **Connected**)
-4. **Disconnect** stops the socket cleanly
-
-### Run the sample Python gateway
-
-```bash
-cd ai-navigator
-pip install -r gateway/requirements.txt
-python -m gateway
-```
-
-- WebSocket: typically `ws://localhost:8765` or `ws://localhost:8080` depending on `BrowserGateway` port
-- REST ping: `GET http://localhost:3000/api/browser/ping`
-
-Example response:
-
-```json
-{
-  "success": true,
-  "latency": 5,
-  "agent_time": "2026-07-30T08:00:00.024Z",
-  "protocol": "1.0.0"
-}
-```
-
-CLI-style usage:
-
-```python
-from gateway import BrowserGateway
-
-browser = BrowserGateway()
-await browser.start()
-response = await browser.ping()
-print(response)
-# Ping successful
-#   Latency: 24 ms
-#   Protocol: 1.0.0
-#   Agent Time: …
-```
-
-### How to add a new remote command
-
-1. Add the action constant in `src/browser-agent/protocol/Actions.js` (and `ALL_ACTIONS`)
-2. Create or extend a handler under `src/browser-agent/handlers/`
-3. Register the handler in `BrowserAgent.js`
-4. Implement real Chrome logic inside `execute()` when ready
+The extension does **not** plan by itself for remote QA — it only executes protocol actions. Planning lives in QA-sub-agent.
 
 ---
 
 ## Project structure
 
 ```text
-ai-navigator/
+page-navigator/
 ├── manifest.json
 ├── README.md
-├── background/
-│   └── service-worker.js          # Side panel agent + boots Browser Agent
-├── content/
-│   ├── actions.js                 # Click / type / scroll / overlay helpers
-│   └── content.js                 # Snapshot + message bridge
-├── lib/
-│   ├── agent.js                   # Local OpenAI agent loop
-│   └── openai.js                  # Prompts + action parsing
-├── sidepanel/
-│   ├── index.html
-│   ├── sidepanel.css
-│   └── sidepanel.js               # UI, ask modal, Connect/Disconnect
-├── src/browser-agent/             # Remote Browser Agent Runtime
-│   ├── index.js
+├── background/service-worker.js
+├── content/                 # Local AI agent DOM helpers
+├── lib/                     # Local OpenAI agent loop
+├── sidepanel/               # UI + Connect/Disconnect
+├── src/browser-agent/       # Remote Browser Agent Runtime
 │   ├── BrowserAgent.js
-│   ├── WebSocketClient.js
-│   ├── Config.js
-│   ├── protocol/                  # Versioned wire contract
-│   ├── dispatcher/                # CommandDispatcher + registry
-│   └── handlers/                  # system / tabs / dom / …
-├── gateway/                       # Python WebSocket + REST sample
-│   ├── browser_gateway.py
-│   ├── server.py
-│   └── requirements.txt
-└── icons/
+│   ├── handlers/GatewayHandler.js   ← QA gateway actions
+│   └── protocol/
+└── gateway/                 # LEGACY sample ping server (optional; prefer QA-sub-agent)
 ```
 
 ---
@@ -309,19 +275,9 @@ ai-navigator/
 | `sidePanel` | Agent UI |
 | `storage` | API key, settings, agent UUID |
 | `scripting` / `activeTab` / `tabs` | Observe and control tabs |
-| `downloads` | Save images |
-| `alarms` | Keep the MV3 service worker alive for WebSocket |
-| `<all_urls>` | Run on sites you visit + allow WS to local gateway |
-
----
-
-## Safety
-
-- You are responsible for complying with each site’s terms of use
-- Do not use this to abuse logins, bypass CAPTCHAs, or automate harmful actions
-- Password field values are masked in snapshots sent to the model
-- Native OS file pickers cannot be fully automated from an extension
-- Remote commands are powerful — only connect to gateways you trust
+| `downloads` | Save images (local agent) |
+| `alarms` | Keep MV3 service worker alive for WebSocket |
+| `<all_urls>` | Sites you visit + local gateway WS |
 
 ---
 
@@ -329,28 +285,21 @@ ai-navigator/
 
 | Issue | Fix |
 |---|---|
-| Changes not applied | Reload the extension on `chrome://extensions` |
-| Service worker status code 15 / `chrome.alarms` undefined | Ensure `alarms` is in `manifest.json`, then remove + re-load the extension |
-| `ERR_CONNECTION_REFUSED` on WebSocket | Start the gateway; use the correct port/path (e.g. `/ws` if required) |
-| Settings stuck on “Connecting…” | Connection may still be live — check `/api/browser/ping`; reload after UI fixes |
-| Port 8080 already in use | Another Python/HTTP server may own it — change gateway or extension URL |
-| Starting on `chrome://…` | Supported — goals like “go to wikipedia” auto-open the site |
-| Where did my image go? | Chrome **Downloads** → `PageNavigator/` |
-| Actions too fast | Settings → Action speed → **Careful** |
-| API errors | Check key, billing, and model name |
+| Changes not applied | **Reload** extension on `chrome://extensions` |
+| `/agents` empty | Connect to `ws://localhost:8080/ws` while QA Flask is running |
+| `No agent connected` on `:3000` | You hit the **legacy** sample gateway — use QA-sub-agent `:8080` |
+| Timeout after connect | Reload extension; ensure only one gateway owns port 8080 |
+| Form fields not filling | Reload extension (needs latest `GatewayHandler`); check selector in plan logs |
+| `execute_js` empty result | Use latest handler (`Function`, not `eval`) |
 
 ---
 
-## Changelog (recent)
+## Changelog (relevant)
 
-- **Browser Agent Runtime** under `src/browser-agent/` (WS, register, heartbeat, reconnect)
-- **Protocol package** — versioned actions, events, errors, message factories, validators
-- **Command dispatcher** + stub handlers; **`system.ping`** implemented
-- **Settings UI** — WebSocket URL, Connect / Disconnect
-- **Python gateway** — `BrowserGateway.ping()` + `GET /api/browser/ping`
-- Conservative ask-user flow for observational goals
-- Page + side-panel yellow working overlay
-- Service worker `alarms` permission for MV3 keepalive
+- GatewayHandler: `open_url`, `click` (CDP mouse), `scroll` (CDP wheel), `type`, `extract_dom`, `screenshot`, `execute_js`, `reload`, `navigate_back`, `navigate_forward`, `close_tab`, `system.ping`
+- Clicks/scrolls use `chrome.debugger` → real OS cursor; falls back to DOM if attach fails
+- `type` supports select / checkbox / radio + stronger input events
+- Align with QA-sub-agent Browser Gateway on `ws://localhost:8080/ws`
 
 ---
 
